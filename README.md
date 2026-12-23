@@ -2,15 +2,15 @@
 
 **Status: ✅ Complete**
 
-A Raspberry Pi 4 running as an offsite, unattended, remotely-managed home server — administered entirely over the network.
+A Raspberry Pi 4 running as an always-on, headless home server on my local network.
 
 ---
 
 ## Overview
 
-This project turns a Raspberry Pi 4 (128GB SD card, Ubuntu Server) into a small always-on home server that lives offsite and is managed entirely remotely. It runs network-wide ad-blocking DNS, monitors itself for outages, and keeps its own containers updated — all without a monitor, keyboard, or anyone physically touching it after initial setup.
+This project turns a Raspberry Pi 4 (128GB SD card, Ubuntu Server) into a small always-on home server on my local network. It runs network-wide ad-blocking DNS, monitors itself for outages, and keeps its own containers updated — all without a monitor or keyboard. It began as an offsite server that I managed entirely remotely, and the design below still reflects that.
 
-The defining constraint of the project is the access model: the sole way in is [Tailscale](https://tailscale.com/) (a WireGuard-based mesh VPN), for both SSH and every web-based service. There are zero forwarded ports and zero public exposure on the router — the device is reachable only from other machines on the same Tailscale network. That single decision shapes most of the firewall and networking work described below, and it's the difference between "a Pi with some Docker containers on it" and a server that can sit unattended on a remote network without being a liability.
+The defining constraint of the project is the access model: the sole way in is [Tailscale](https://tailscale.com/) (a WireGuard-based mesh VPN), for both SSH and every web-based service. There are zero forwarded ports and zero public exposure on the router — the device is reachable only from other machines on the same Tailscale network. That single decision shapes most of the firewall and networking work described below, and it's the difference between "a Pi with some Docker containers on it" and a server that can run unattended without being a liability to the network it sits on.
 
 **Why it matters:** this project is a practical demonstration of Linux system administration, containerized service deployment, zero-trust remote access, and — most importantly — the kind of debugging that only shows up once a system is actually running unattended in the real world. The two incidents documented below (a Docker/firewall conflict and a NAT routing rollback) are the real substance of the project: both were live problems, not staged exercises.
 
@@ -105,5 +105,3 @@ This is as much a judgment call as a technical fix: the rule worked exactly as d
 - [ ] `restic` backups to a second machine
 - [ ] Self-hosted `ntfy` (currently using the hosted service)
 - [ ] [Homepage](https://gethomepage.dev/) dashboard for the service stack
-# pi4-homelab
-Raspberry Pi 4 offsite home server: Docker services, AdGuard Home DNS, Tailscale-only access
