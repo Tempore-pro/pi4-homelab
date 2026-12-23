@@ -2,17 +2,17 @@
 
 **Status: ✅ Complete**
 
-A Raspberry Pi 4 running as an offsite, unattended, remotely-managed home server — hosted at a family member's house, administered entirely over the network.
+A Raspberry Pi 4 running as an offsite, unattended, remotely-managed home server — administered entirely over the network.
 
 ---
 
 ## Overview
 
-This project turns a Raspberry Pi 4 (128GB SD card, Ubuntu Server, hostname `wjw`) into a small always-on home server that lives at a family member's house and is managed entirely remotely. It runs network-wide ad-blocking DNS, monitors itself for outages, and keeps its own containers updated — all without a monitor, keyboard, or anyone physically touching it after initial setup.
+This project turns a Raspberry Pi 4 (128GB SD card, Ubuntu Server) into a small always-on home server that lives offsite and is managed entirely remotely. It runs network-wide ad-blocking DNS, monitors itself for outages, and keeps its own containers updated — all without a monitor, keyboard, or anyone physically touching it after initial setup.
 
-The defining constraint of the project is the access model: the sole way in is [Tailscale](https://tailscale.com/) (a WireGuard-based mesh VPN), for both SSH and every web-based service. There are zero forwarded ports and zero public exposure on the home router — the device is reachable only from other machines on the same Tailscale network. That single decision shapes most of the firewall and networking work described below, and it's the difference between "a Pi with some Docker containers on it" and a server that can sit unattended on someone else's network without being a liability.
+The defining constraint of the project is the access model: the sole way in is [Tailscale](https://tailscale.com/) (a WireGuard-based mesh VPN), for both SSH and every web-based service. There are zero forwarded ports and zero public exposure on the router — the device is reachable only from other machines on the same Tailscale network. That single decision shapes most of the firewall and networking work described below, and it's the difference between "a Pi with some Docker containers on it" and a server that can sit unattended on a remote network without being a liability.
 
-**Why it matters:** this project is a practical demonstration of Linux system administration, containerized service deployment, zero-trust remote access, and — most importantly — the kind of debugging that only shows up once a system is actually running in the real world under someone else's roof. The two incidents documented below (a Docker/firewall conflict and a UniFi routing rollback) are the real substance of the project: both were live problems, not staged exercises.
+**Why it matters:** this project is a practical demonstration of Linux system administration, containerized service deployment, zero-trust remote access, and — most importantly — the kind of debugging that only shows up once a system is actually running unattended in the real world. The two incidents documented below (a Docker/firewall conflict and a NAT routing rollback) are the real substance of the project: both were live problems, not staged exercises.
 
 ---
 
@@ -34,7 +34,7 @@ Running alongside the containers, but not containerized itself:
 - Every container is set to `restart: unless-stopped`, so the stack comes back on its own after a reboot or crash.
 - Docker's logging is capped globally via `/etc/docker/daemon.json` (10MB per file, 3 files max) so unbounded container logs can't fill up and wear out the SD card.
 - `ufw` is configured to default-deny all incoming traffic, allowing only the `tailscale0` interface — with one narrow, deliberate carve-out: `172.16.0.0/12` is allowed to reach port `9090` (Cockpit), because Docker's internal container network needs to reach Cockpit and doesn't come in over `tailscale0`.
-- Network-wide ad blocking is rolled out via UniFi's DHCP settings, which hand out the Pi as the primary DNS server to every device on the network, with `1.1.1.1` set as the fallback DNS so the house doesn't lose DNS resolution entirely if the Pi ever goes down.
+- Ad blocking covers the whole network, with a fallback so that a Pi outage doesn't take DNS down with it.
 
 ---
 
@@ -58,8 +58,8 @@ Uptime Kuma deployed to monitor the health of the Pi's services, wired up to sen
 **Phase 6 — Watchtower automation**
 Watchtower deployed to keep all containers auto-updated on a schedule, with cleanup of old images and ntfy notifications on update.
 
-**Phase 7 — House-wide DNS rollout**
-UniFi's DHCP configuration updated to hand the Pi out as the network's primary DNS server (with `1.1.1.1` as fallback), making the ad-blocking effective for every device on the network rather than just the Pi itself.
+**Phase 7 — Network-wide rollout**
+Ad blocking extended from the Pi itself to the rest of the network, with a fallback in case the Pi goes down.
 
 ---
 
@@ -84,9 +84,9 @@ UniFi's DHCP configuration updated to hand the Pi out as the network's primary D
 
 This incident is a clean illustration of the seam between how `ufw` governs a native service versus how Docker-published ports evade it entirely — the same firewall behaved completely differently depending on which side of that line a service sat on.
 
-### Postmortem 2: UniFi DNAT/Masquerade rule for DNS-hardcoding devices (built, debugged, then rolled back)
+### Postmortem 2: DNAT/Masquerade rule for DNS-hardcoding devices (built, debugged, then rolled back)
 
-**Goal:** Some devices on the network — smart TVs and similar — ignore the DHCP-assigned DNS server entirely and hardcode a public DNS server like `8.8.8.8`, which meant they were bypassing AdGuard Home's ad-blocking no matter what DHCP said. The plan was to build a UniFi NAT policy (DNAT) that would intercept any device's outbound port-53 traffic and transparently redirect it to AdGuard, regardless of what DNS server the device thought it was talking to.
+**Goal:** Some consumer devices ignore the DHCP-assigned DNS server entirely and hardcode a public one, which means they bypass AdGuard Home's ad-blocking no matter what DHCP says. The plan was to build a NAT policy (DNAT) on the gateway that would intercept any device's outbound port-53 traffic and transparently redirect it to AdGuard, regardless of what DNS server the device thought it was talking to.
 
 **Investigation:** The first version of the rule failed immediately — `dig` queries against the hardcoded DNS servers started coming back rejected as being from an "unexpected source." The cause turned out to be asymmetric routing: because the Pi and the client device were on the same subnet, the DNS reply from AdGuard was taking a direct path back to the client instead of routing back out through the gateway where the NAT translation was expected to happen — so the client saw a reply that didn't match up with the connection it thought it had made.
 
@@ -94,9 +94,9 @@ This incident is a clean illustration of the seam between how `ufw` governs a na
 
 **Fix:** Added a Masquerade (SNAT) rule alongside the DNAT rule, so return traffic was forced back through the gateway and NAT'd correctly. To avoid masquerading the entire LAN and losing per-device visibility in AdGuard's query logs, the rule was scoped to a source allowlist of the specific known DNS-hardcoding devices rather than applied network-wide. Verified working via `dig` tests and by confirming the redirected queries showed up correctly attributed in AdGuard's query log.
 
-**Later decision — rollback:** After the rule had been running for a while, a Pi outage exposed a reliability trade-off that hadn't been obvious during testing: the devices on the DNAT intercept list lost DNS resolution *entirely* during the outage, because the rule was redirecting even their fallback DNS queries to the now-unreachable Pi — they had no way to fall through to a working DNS server the way the rest of the network could via the `1.1.1.1` fallback. Once an actual outage left the TVs unable to resolve anything, the call was made to remove the DNAT/Masquerade rules entirely, accepting incomplete ad-blocking coverage on the handful of hardcoded-DNS devices in exchange for not creating a single point of failure for those devices' internet access.
+**Later decision — rollback:** After the rule had been running for a while, a Pi outage exposed a reliability trade-off that hadn't been obvious during testing: the devices on the DNAT intercept list lost DNS resolution *entirely* during the outage, because the rule was redirecting even their fallback DNS queries to the now-unreachable Pi — they had no way to fall through to a working DNS server the way the rest of the network could via its fallback. Once an actual outage left those devices unable to resolve anything, the call was made to remove the DNAT/Masquerade rules entirely, accepting incomplete ad-blocking coverage on the handful of hardcoded-DNS devices in exchange for not creating a single point of failure for those devices' internet access.
 
-This is as much a judgment call as a technical fix: the rule worked exactly as designed, but the outage made clear that "more ad-blocking coverage" wasn't worth "some devices go fully offline if the Pi does." The decision to roll it back was about home-network reliability taking priority over blocking coverage completeness.
+This is as much a judgment call as a technical fix: the rule worked exactly as designed, but the outage made clear that "more ad-blocking coverage" wasn't worth "some devices go fully offline if the Pi does." The decision to roll it back was about network reliability taking priority over blocking coverage completeness.
 
 ---
 
